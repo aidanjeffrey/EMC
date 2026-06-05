@@ -32,7 +32,7 @@
 /**
   * Configure the system core clock only and activate it using the HAL RCC unitary APIs (footprint optimization)
   *         The system Clock is configured as follow :
-  *            System Clock source            = PSIS
+  *            System Clock source            = PSIS from HSI/18
   *            SYSCLK(Hz)                     = 144000000
   *            HCLK(Hz)                       = 144000000
   *            AHB Prescaler                  = 1
@@ -43,10 +43,9 @@
   */
 system_status_t mx_rcc_init(void)
 {
-#warning "HSE cannot be enabled. No source configured in CubeMx RCC panel"
   hal_rcc_psi_config_t config_psi;
-  config_psi.psi_source = HAL_RCC_PSI_SRC_HSE;
-  config_psi.psi_ref = HAL_RCC_PSI_REF_24MHZ;
+  config_psi.psi_source = HAL_RCC_PSI_SRC_HSI_8MHz;
+  config_psi.psi_ref = HAL_RCC_PSI_REF_8MHZ;
   config_psi.psi_out = HAL_RCC_PSI_OUT_144MHZ;
   if (HAL_RCC_PSI_SetConfig(&config_psi) != HAL_OK)
   {
