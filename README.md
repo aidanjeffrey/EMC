@@ -83,7 +83,11 @@ The USART2 configuration assumes the RS485 transceiver driver-enable pin is acti
 
 For a typical half-duplex RS485 transceiver, connect PA1 to DE. If the transceiver has a separate `/RE` pin, either tie `/RE` low for always-enabled receive or control it with suitable glue logic depending on the hardware design.
 
-## Current RS485 Frame
+## Protocol Direction
+
+The firmware currently uses a small custom PLC frame instead of Modbus RTU. This keeps the first IO-card implementation compact and makes the cyclic process image explicit. Modbus RTU can still be added later if third-party interoperability becomes a requirement.
+
+## Current Bus Frame
 
 The CPU is currently implemented as the bus master. IO cards should only reply after a valid request addressed to them.
 
@@ -108,9 +112,61 @@ Current command IDs:
 
 | Command | Value | Direction |
 | --- | --- | --- |
-| `PLC_RS485_CMD_READ_INPUTS` | `0x01` | CPU requests input image from IO card |
-| `PLC_RS485_CMD_WRITE_OUTPUTS` | `0x02` | CPU writes output image to IO card |
-| `PLC_RS485_CMD_GET_ID` | `0x03` | CPU requests card identity/version |
+| `PLC_RS485_CMD_GET_ID` | `0x01` | CPU requests card identity/version |
+| `PLC_RS485_CMD_READ_DI` | `0x10` | CPU requests 8 digital input bits |
+| `PLC_RS485_CMD_WRITE_DO` | `0x11` | CPU writes 8 digital output bits |
+| `PLC_RS485_CMD_READ_AI` | `0x12` | CPU requests 8 analog input channels |
+| `PLC_RS485_CMD_WRITE_AO` | `0x13` | CPU writes 8 analog output channels |
+
+## IO Card Model
+
+Each IO card has 8 channels. The first supported card classes are:
+
+| Card Type | Value | Capability |
+| --- | --- | --- |
+| `DI` | `0x01` | 8 digital inputs |
+| `DO` | `0x02` | 8 digital outputs |
+| `AI` | `0x03` | 8 analog inputs |
+| `AO` | `0x04` | 8 analog outputs |
+
+Capability flags:
+
+| Flag | Value |
+| --- | --- |
+| `DI` | `0x01` |
+| `DO` | `0x02` |
+| `AI` | `0x04` |
+| `AO` | `0x08` |
+
+The analog format is 14-bit unsigned. Each analog channel is transported as a little-endian `uint16_t`; bits `13:0` contain the value and bits `15:14` are reserved as zero on transmit and ignored on receive.
+
+## Identity Response
+
+`GET_ID` returns 10 bytes:
+
+| Byte | Field |
+| --- | --- |
+| `0` | Protocol version, currently `1` |
+| `1` | Card type |
+| `2` | Firmware major |
+| `3` | Firmware minor |
+| `4` | Hardware revision |
+| `5` | Channel count, currently `8` |
+| `6` | Capability flags |
+| `7` | Input payload size |
+| `8` | Output payload size |
+| `9` | Analog resolution bits, currently `14` for AI/AO |
+
+## Process Image Payloads
+
+| Command | Payload Size | Payload |
+| --- | ---: | --- |
+| `READ_DI` response | 1 byte | bit 0 = channel 0, bit 7 = channel 7 |
+| `WRITE_DO` request/response | 1 byte | bit 0 = channel 0, bit 7 = channel 7 |
+| `READ_AI` response | 16 bytes | 8 little-endian 14-bit values |
+| `WRITE_AO` request/response | 16 bytes | 8 little-endian 14-bit values |
+
+For write commands, the IO card should echo the accepted process image in its response. This lets the CPU confirm that the card accepted the requested output state.
 
 ## Source Layout
 
@@ -127,19 +183,36 @@ Current command IDs:
 
 The application performs this loop:
 
-1. Send `READ_INPUTS` to card address `1`.
-2. Wait for a receive-to-idle response.
-3. Validate address, command, length, and CRC.
-4. Store the returned input payload in `input_image`.
+1. Discover card address `1` using `GET_ID`.
+2. Validate protocol version and 8-channel card model.
+3. If the card supports outputs, write DO and/or AO process images.
+4. If the card supports inputs, read DI and/or AI process images.
 5. Wait `100 ms`.
+6. If an exchange fails, mark the card offline and return to discovery.
 
 No LED or GPIO status indication is currently driven by the application.
 
+## Diagnostics
+
+The transport tracks counters for:
+
+- transmitted frames
+- received frames
+- successful exchanges
+- timeout errors
+- no-response errors
+- bad frame errors
+- bad CRC errors
+- unexpected response errors
+- UART errors
+- bad argument errors
+
+HAL2 UART last-error reporting is enabled with `USE_HAL_UART_GET_LAST_ERRORS=1`, and the last UART error code is stored in the RS485 diagnostics snapshot.
+
 ## Next Firmware Tasks
 
-- Define the final IO card memory map.
-- Add card discovery and identity handling.
-- Add output-write command support in the application loop.
-- Add diagnostics counters for timeout, CRC error, framing error, and no-response cases.
-- Enable HAL2 UART last-error reporting if detailed UART fault handling is needed.
-- Decide whether the protocol should remain custom or use Modbus RTU for interoperability.
+- Add real application logic to update the DO/AO output images.
+- Add a card simulator or IO-card firmware using the same frame definitions.
+- Add a debug command or telemetry view for diagnostics counters.
+- Add card discovery across a configurable address range.
+- Add protocol revision handling when the first IO-card firmware is stable.
