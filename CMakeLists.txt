@@ -23,6 +23,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   # Add additional source files here
   app.c
   plc_rs485.c
+  usb_cdc.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
