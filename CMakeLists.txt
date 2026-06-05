@@ -14,6 +14,8 @@ include(cmake/files.cmake)
 include(cmake/flags.cmake)
 include(cmake/components.cmake)
 
+set(PLC_USE_RS485_DRIVER_ENABLE "0" CACHE STRING "Enable USART2 hardware RS485 driver-enable on PA1")
+
 # Stubs to be able to add compiler flag overrides, e.g. -Os
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   # Add additional source files here
@@ -27,6 +29,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional defined symbols here
+  PLC_USE_RS485_DRIVER_ENABLE=${PLC_USE_RS485_DRIVER_ENABLE}
 )
 
 target_compile_options(${CMAKE_PROJECT_NAME} PUBLIC

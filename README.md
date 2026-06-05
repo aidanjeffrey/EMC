@@ -1,10 +1,10 @@
 # EMC STM32C5 PLC CPU Firmware
 
-Firmware project for an STM32C552KEU6-based PLC CPU board. The CPU communicates with IO cards over an RS485 multidrop bus using USART2 in hardware RS485 driver-enable mode.
+Firmware project for an STM32C552KEU6-based PLC CPU board. The CPU communicates with IO cards over a UART-framed bus. During bench testing this can run as plain 3.3 V TTL UART; for the final hardware it can run over RS485 using USART2 hardware driver-enable mode.
 
 ## Project Status
 
-This is an early firmware base. The current application initializes the STM32C5 HAL2 system, configures GPIO, initializes USART2 for RS485, and periodically polls IO card address `1` for input data.
+This is an early firmware base. The current application initializes the STM32C5 HAL2 system, configures GPIO, initializes USART2, and periodically polls IO card address `1` for input data.
 
 ## Toolchain
 
@@ -27,6 +27,23 @@ The output ELF is generated at:
 build/debug_GCC_STM32C552KEU6/EMC_V0.elf
 ```
 
+## Communication Mode
+
+The compile definition `PLC_USE_RS485_DRIVER_ENABLE` selects the USART2 physical-layer mode:
+
+| Value | Mode | Pins |
+| --- | --- | --- |
+| `0` | Bench test plain 3.3 V TTL UART | PA2 TX, PA3 RX |
+| `1` | Hardware RS485 driver-enable mode | PA2 TX, PA3 RX, PA1 DE |
+
+The current project default is:
+
+```cmake
+PLC_USE_RS485_DRIVER_ENABLE=0
+```
+
+Use this default when connecting directly to simple test boards without RS485 transceivers.
+
 ## HAL2 Notes
 
 This project uses STM32 HAL2, not the older HAL1 API style. Important differences:
@@ -38,9 +55,23 @@ This project uses STM32 HAL2, not the older HAL1 API style. Important difference
 - Receive-to-idle uses `HAL_UART_ReceiveToIdle_IT()`, not `HAL_UARTEx_ReceiveToIdle_IT()`.
 - UART transfer sizes are byte counts.
 
+## Bench UART Hardware
+
+For simple non-RS485 boards, connect one board directly:
+
+| STM32C5 CPU | Test Board |
+| --- | --- |
+| PA2 / USART2_TX | RX |
+| PA3 / USART2_RX | TX |
+| GND | GND |
+
+Only connect boards that use 3.3 V UART logic. Do not connect a 5 V UART signal directly to the STM32C5.
+
+This direct UART setup is point-to-point. It is useful for firmware and protocol testing, but it does not test RS485 multidrop electrical behavior.
+
 ## RS485 Hardware
 
-USART2 is generated for RS485 mode:
+When `PLC_USE_RS485_DRIVER_ENABLE=1`, USART2 uses hardware RS485 mode:
 
 | Signal | STM32 Pin | Purpose |
 | --- | --- | --- |
@@ -48,7 +79,7 @@ USART2 is generated for RS485 mode:
 | USART2_RX | PA3 | RS485 transceiver RO |
 | USART2_RTS/DE | PA1 | RS485 transceiver DE |
 
-The generated USART2 configuration assumes the RS485 transceiver driver-enable pin is active high.
+The USART2 configuration assumes the RS485 transceiver driver-enable pin is active high.
 
 For a typical half-duplex RS485 transceiver, connect PA1 to DE. If the transceiver has a separate `/RE` pin, either tie `/RE` low for always-enabled receive or control it with suitable glue logic depending on the hardware design.
 

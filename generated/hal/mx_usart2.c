@@ -66,6 +66,7 @@ hal_uart_handle_t *mx_usart2_uart_init(void)
     return NULL;
   }
 
+#if (PLC_USE_RS485_DRIVER_ENABLE == 1)
   /* RS485 driver enable configuration */
   hal_uart_rs485_config_t uart_rs485_config;
   uart_rs485_config.assertion_time_samples = 0;
@@ -81,6 +82,7 @@ hal_uart_handle_t *mx_usart2_uart_init(void)
   {
     return NULL;
   }
+#endif /* PLC_USE_RS485_DRIVER_ENABLE */
 
   HAL_RCC_GPIOA_EnableClock();
 
@@ -93,14 +95,18 @@ hal_uart_handle_t *mx_usart2_uart_init(void)
 
        PA3     ------>   USART2_RX
        PA2     ------>   USART2_TX
-       PA1     ------>   USART2_RTS
+       PA1     ------>   USART2_RTS/DE when PLC_USE_RS485_DRIVER_ENABLE=1
     **/
   gpio_config.mode        = HAL_GPIO_MODE_ALTERNATE;
   gpio_config.output_type = HAL_GPIO_OUTPUT_PUSHPULL;
   gpio_config.pull        = HAL_GPIO_PULL_NO;
   gpio_config.speed       = HAL_GPIO_SPEED_FREQ_LOW;
   gpio_config.alternate   = HAL_GPIO_AF_7;
-  HAL_GPIO_Init(HAL_GPIOA, HAL_GPIO_PIN_3 | HAL_GPIO_PIN_2 | HAL_GPIO_PIN_1, &gpio_config);
+  HAL_GPIO_Init(HAL_GPIOA, HAL_GPIO_PIN_3 | HAL_GPIO_PIN_2, &gpio_config);
+
+#if (PLC_USE_RS485_DRIVER_ENABLE == 1)
+  HAL_GPIO_Init(HAL_GPIOA, HAL_GPIO_PIN_1, &gpio_config);
+#endif /* PLC_USE_RS485_DRIVER_ENABLE */
 
   /* Enable interrupt */
   HAL_CORTEX_NVIC_SetPriority(USART2_IRQn, HAL_CORTEX_NVIC_PREEMP_PRIORITY_0, HAL_CORTEX_NVIC_SUB_PRIORITY_0);
@@ -120,7 +126,10 @@ void mx_usart2_uart_deinit(void)
   HAL_RCC_USART2_DisableClock();
 
   /* De-initialize all GPIO pins associated with USART2 */
-  HAL_GPIO_DeInit(HAL_GPIOA, HAL_GPIO_PIN_1 | HAL_GPIO_PIN_2 | HAL_GPIO_PIN_3);
+  HAL_GPIO_DeInit(HAL_GPIOA, HAL_GPIO_PIN_2 | HAL_GPIO_PIN_3);
+#if (PLC_USE_RS485_DRIVER_ENABLE == 1)
+  HAL_GPIO_DeInit(HAL_GPIOA, HAL_GPIO_PIN_1);
+#endif /* PLC_USE_RS485_DRIVER_ENABLE */
 }
 hal_uart_handle_t *mx_usart2_uart_gethandle(void)
 {
