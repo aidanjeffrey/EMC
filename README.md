@@ -95,6 +95,28 @@ Only connect boards that use 3.3 V UART logic. Do not connect a 5 V UART signal 
 
 This direct UART setup is point-to-point. It is useful for firmware and protocol testing, but it does not test RS485 multidrop electrical behavior.
 
+## Desktop Programming Interface
+
+A simple Python desktop utility is available in:
+
+```text
+tools/plc_desktop/
+```
+
+It connects to a COM port and can get IO-node identity, read DI/AI process images, and write DO/AO process images using the same frame protocol as the firmware.
+
+Install and run it with:
+
+```powershell
+cd tools/plc_desktop
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python plc_desktop.py
+```
+
+Current limitation: the CPU firmware has USB peripheral/HAL setup, but it does not yet implement a USB CDC virtual-COM class or a PC-facing host command endpoint. For immediate bench testing, use a USB-to-UART adapter or ST-Link virtual COM port connected to USART2. Once USB CDC is added to the CPU firmware, this same desktop utility can connect to the CPU's USB virtual COM port.
+
 ## DI Card Firmware
 
 When `PLC_FIRMWARE_ROLE_DI_CARD=1`, the firmware behaves as an IO card at `PLC_CARD_ADDRESS`.
