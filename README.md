@@ -44,6 +44,32 @@ PLC_USE_RS485_DRIVER_ENABLE=0
 
 Use this default when connecting directly to simple test boards without RS485 transceivers.
 
+## Firmware Role
+
+The project can build either the PLC CPU master firmware or a simple 8-channel DI card responder.
+
+| Definition | Value | Meaning |
+| --- | --- | --- |
+| `PLC_FIRMWARE_ROLE_DI_CARD` | `0` | PLC CPU master firmware |
+| `PLC_FIRMWARE_ROLE_DI_CARD` | `1` | 8-channel DI card firmware |
+| `PLC_CARD_ADDRESS` | `1..255` | IO card address, default `1` |
+
+Build CPU firmware:
+
+```powershell
+cmake --preset debug_GCC_STM32C552KEU6 -DPLC_FIRMWARE_ROLE_DI_CARD=0 -DPLC_CARD_ADDRESS=1
+cmake --build --preset debug_GCC_STM32C552KEU6
+```
+
+Build DI card firmware:
+
+```powershell
+cmake --preset debug_GCC_STM32C552KEU6 -DPLC_FIRMWARE_ROLE_DI_CARD=1 -DPLC_CARD_ADDRESS=1
+cmake --build --preset debug_GCC_STM32C552KEU6
+```
+
+The default communication mode remains plain UART test mode unless `PLC_USE_RS485_DRIVER_ENABLE=1` is also supplied.
+
 ## HAL2 Notes
 
 This project uses STM32 HAL2, not the older HAL1 API style. Important differences:
@@ -68,6 +94,32 @@ For simple non-RS485 boards, connect one board directly:
 Only connect boards that use 3.3 V UART logic. Do not connect a 5 V UART signal directly to the STM32C5.
 
 This direct UART setup is point-to-point. It is useful for firmware and protocol testing, but it does not test RS485 multidrop electrical behavior.
+
+## DI Card Firmware
+
+When `PLC_FIRMWARE_ROLE_DI_CARD=1`, the firmware behaves as an IO card at `PLC_CARD_ADDRESS`.
+
+Supported commands:
+
+| Command | Behavior |
+| --- | --- |
+| `GET_ID` | Returns DI card identity |
+| `READ_DI` | Returns current 8-bit digital input image |
+
+The DI input map is:
+
+| Channel | STM32 Pin |
+| --- | --- |
+| `0` | PB0 |
+| `1` | PB1 |
+| `2` | PB2 |
+| `3` | PB3 |
+| `4` | PB4 |
+| `5` | PB5 |
+| `6` | PB6 |
+| `7` | PB7 |
+
+The DI firmware configures PB0-PB7 as input pins with pulldowns. Bit `0` in the `READ_DI` response is channel `0`; bit `7` is channel `7`.
 
 ## RS485 Hardware
 

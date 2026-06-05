@@ -29,6 +29,8 @@ extern "C" {
 #define PLC_RS485_CAP_AI 0x04U
 #define PLC_RS485_CAP_AO 0x08U
 
+#define PLC_RS485_PROTOCOL_VERSION 1U
+
 typedef enum
 {
   PLC_RS485_OK = 0,
@@ -111,6 +113,14 @@ typedef struct
   uint32_t last_uart_error_codes;
 } plc_rs485_diagnostics_t;
 
+typedef struct
+{
+  uint8_t address;
+  uint8_t command;
+  uint8_t payload_len;
+  uint8_t payload[PLC_RS485_MAX_PAYLOAD_SIZE];
+} plc_rs485_request_t;
+
 plc_rs485_status_t plc_rs485_init(void);
 void plc_rs485_deinit(void);
 
@@ -122,6 +132,15 @@ plc_rs485_status_t plc_rs485_exchange(uint8_t card_address,
                                       uint8_t response_payload_capacity,
                                       uint8_t *response_payload_len,
                                       uint32_t timeout_ms);
+
+plc_rs485_status_t plc_rs485_receive_request(plc_rs485_request_t *request,
+                                             uint32_t timeout_ms);
+
+plc_rs485_status_t plc_rs485_send_response(uint8_t card_address,
+                                           uint8_t command,
+                                           const uint8_t *payload,
+                                           uint8_t payload_len,
+                                           uint32_t timeout_ms);
 
 plc_rs485_status_t plc_rs485_get_card_identity(uint8_t card_address,
                                                plc_rs485_card_identity_t *identity,

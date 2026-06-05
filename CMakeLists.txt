@@ -15,6 +15,8 @@ include(cmake/flags.cmake)
 include(cmake/components.cmake)
 
 set(PLC_USE_RS485_DRIVER_ENABLE "0" CACHE STRING "Enable USART2 hardware RS485 driver-enable on PA1")
+set(PLC_FIRMWARE_ROLE_DI_CARD "0" CACHE STRING "Build firmware as an 8-channel DI card responder")
+set(PLC_CARD_ADDRESS "1" CACHE STRING "PLC IO card address")
 
 # Stubs to be able to add compiler flag overrides, e.g. -Os
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
@@ -30,6 +32,8 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional defined symbols here
   PLC_USE_RS485_DRIVER_ENABLE=${PLC_USE_RS485_DRIVER_ENABLE}
+  PLC_FIRMWARE_ROLE_DI_CARD=${PLC_FIRMWARE_ROLE_DI_CARD}
+  PLC_CARD_ADDRESS=${PLC_CARD_ADDRESS}
 )
 
 target_compile_options(${CMAKE_PROJECT_NAME} PUBLIC
