@@ -9,6 +9,7 @@ The tool connects to a COM port and can:
 - write 8 digital outputs
 - read 8 analog inputs
 - write 8 analog outputs
+- run a simple text-based control program in a live scan loop
 
 ## Current Hardware Assumption
 
@@ -20,7 +21,7 @@ The firmware repository currently contains USB peripheral/HAL setup, but it does
 | UART RX | PA3 |
 | GND | GND |
 
-When a USB CDC firmware bridge is added later, this same desktop utility should work against the CPU's USB virtual COM port.
+The CPU firmware now exposes a USB CDC virtual COM port when built in the CPU role. Use address `0` to talk to the CPU over USB. Address `1` and above are for direct IO-node access when connected to the IO-card UART bus.
 
 ## Install
 
@@ -38,7 +39,28 @@ python -m pip install -r requirements.txt
 python plc_desktop.py
 ```
 
-Select the COM port, leave the baud rate at `115200`, set the IO node address, and press **Connect**.
+Select the COM port, leave the baud rate at `115200`, set the address, and press **Connect**. Use address `0` for the CPU USB port.
+
+## Text Programming Mode
+
+The `Program` tab adds a simple text-based control interface. It is intentionally small and direct:
+
+- assign `DO0..DO7` and `AO0..AO7`
+- read `DI0..DI7` and `AI0..AI7`
+- use `and`, `or`, `not`, comparisons, arithmetic, and `min()`, `max()`, `abs()`, `clamp()`
+- validate the program before starting
+- run a configurable scan loop that reads inputs and writes outputs continuously
+
+Example:
+
+```text
+DO0 = DI0
+DO1 = DI1 and not DI0
+AO0 = AI0
+AO1 = clamp(AI1 + 500, 0, 16383)
+```
+
+Current limitation: this first version executes the text program on the desktop app and drives the PLC IO over the existing serial protocol. It does not yet upload persistent user logic into the STM32 CPU firmware.
 
 ## Protocol
 

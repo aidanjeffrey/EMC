@@ -103,7 +103,7 @@ A simple Python desktop utility is available in:
 tools/plc_desktop/
 ```
 
-It connects to a COM port and can get IO-node identity, read DI/AI process images, and write DO/AO process images using the same frame protocol as the firmware.
+It connects to a COM port and can get IO-node identity, read DI/AI process images, write DO/AO process images, and run a simple text-based live control program using the same frame protocol as the firmware.
 
 Install and run it with:
 
@@ -115,7 +115,21 @@ python -m pip install -r requirements.txt
 python plc_desktop.py
 ```
 
-Current limitation: the CPU firmware has USB peripheral/HAL setup, but it does not yet implement a USB CDC virtual-COM class or a PC-facing host command endpoint. For immediate bench testing, use a USB-to-UART adapter or ST-Link virtual COM port connected to USART2. Once USB CDC is added to the CPU firmware, this same desktop utility can connect to the CPU's USB virtual COM port.
+The desktop tool now includes a `Program` tab for text-based control logic. You can write expressions such as `DO0 = DI0` or `AO0 = clamp(AI0 + 500, 0, 16383)` and run them in a cyclic scan loop from the PC.
+
+When the firmware is built in the CPU role, the board exposes a USB CDC ACM virtual COM port named `EMC PLC CPU`. Use address `0` in the desktop utility to talk to the CPU over USB. Addresses `1..255` remain IO-card addresses for the UART/RS485 bus.
+
+The CPU USB endpoint currently supports:
+
+| Command | Behavior |
+| --- | --- |
+| `GET_ID` | Returns CPU identity/capability information |
+| `READ_DI` | Returns the last DI process image read from the IO card |
+| `WRITE_DO` | Updates the CPU DO process image written to the IO card |
+| `READ_AI` | Returns the last AI process image read from the IO card |
+| `WRITE_AO` | Updates the CPU AO process image written to the IO card |
+
+Current limitation of the programming mode: the text program executes in the desktop tool and drives IO over serial; it is not yet compiled into or stored on the STM32 CPU itself.
 
 ## DI Card Firmware
 
