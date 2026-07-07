@@ -216,6 +216,9 @@ class PlcDesktopApp(tk.Tk):
     def toggle_connection(self) -> None:
         if self.client is not None:
             self.stop_program_loop()
+            if self.program_runner_thread is not None:
+                self.program_runner_thread.join(timeout=2.0)
+                self.program_runner_thread = None
             self.client.close()
             self.client = None
             self.connect_button.configure(text="Connect")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
@@ -160,13 +161,26 @@ def list_to_bits(values: Iterable[bool]) -> int:
 
 
 class PlcSerialClient:
+    """Serial client for the PLC frame protocol.
+
+    A lock serializes bus exchanges so the client can be shared between the
+    GUI's one-shot command threads and the program scan-loop thread without
+    interleaving request/response pairs on the wire.
+    """
+
     def __init__(self, port: str, baudrate: int = 115200, timeout_s: float = 0.5):
+        self._lock = threading.Lock()
         self.serial = serial.Serial(port=port, baudrate=baudrate, timeout=timeout_s)
 
     def close(self) -> None:
-        self.serial.close()
+        with self._lock:
+            self.serial.close()
 
     def exchange(self, address: int, command: int, payload: bytes = b"") -> bytes:
+        with self._lock:
+            return self._exchange_locked(address, command, payload)
+
+    def _exchange_locked(self, address: int, command: int, payload: bytes) -> bytes:
         self.serial.reset_input_buffer()
         self.serial.write(build_frame(address, command, payload))
         self.serial.flush()
