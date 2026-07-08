@@ -172,6 +172,8 @@ static plc_rs485_ao_image_t analog_outputs;
 
 static app_status_t app_discover_io_card(void);
 static app_status_t app_poll_io_card(void);
+static void app_snapshot_outputs(plc_rs485_do_image_t *do_image, plc_rs485_ao_image_t *ao_image);
+static void app_publish_analog_inputs(const plc_rs485_ai_image_t *ai_image);
 static void app_usb_frame_handler(const uint8_t *frame,
                                   uint32_t frame_len,
                                   uint8_t *response,
@@ -264,10 +266,19 @@ static app_status_t app_discover_io_card(void)
 
 static app_status_t app_poll_io_card(void)
 {
+  plc_rs485_do_image_t do_snapshot;
+  plc_rs485_ao_image_t ao_snapshot;
+  plc_rs485_di_image_t di_local;
+  plc_rs485_ai_image_t ai_local;
+
+  /* The USB frame handler updates the output images from interrupt context,
+     so exchange consistent local copies instead of the shared images. */
+  app_snapshot_outputs(&do_snapshot, &ao_snapshot);
+
   if ((io_card_identity.capability_flags & PLC_RS485_CAP_DO) != 0U)
   {
     last_bus_status = plc_rs485_write_do(IO_CARD_ADDRESS,
-                                         &digital_outputs,
+                                         &do_snapshot,
                                          IO_CARD_RESPONSE_TIMEOUT);
     if (last_bus_status != PLC_RS485_OK)
     {
@@ -279,7 +290,7 @@ static app_status_t app_poll_io_card(void)
   if ((io_card_identity.capability_flags & PLC_RS485_CAP_AO) != 0U)
   {
     last_bus_status = plc_rs485_write_ao(IO_CARD_ADDRESS,
-                                         &analog_outputs,
+                                         &ao_snapshot,
                                          IO_CARD_RESPONSE_TIMEOUT);
     if (last_bus_status != PLC_RS485_OK)
     {
@@ -291,29 +302,50 @@ static app_status_t app_poll_io_card(void)
   if ((io_card_identity.capability_flags & PLC_RS485_CAP_DI) != 0U)
   {
     last_bus_status = plc_rs485_read_di(IO_CARD_ADDRESS,
-                                        &digital_inputs,
+                                        &di_local,
                                         IO_CARD_RESPONSE_TIMEOUT);
     if (last_bus_status != PLC_RS485_OK)
     {
       io_card_online = 0U;
       return EXEC_STATUS_ERROR;
     }
+    digital_inputs.bits = di_local.bits;
   }
 
   if ((io_card_identity.capability_flags & PLC_RS485_CAP_AI) != 0U)
   {
     last_bus_status = plc_rs485_read_ai(IO_CARD_ADDRESS,
-                                        &analog_inputs,
+                                        &ai_local,
                                         IO_CARD_RESPONSE_TIMEOUT);
     if (last_bus_status != PLC_RS485_OK)
     {
       io_card_online = 0U;
       return EXEC_STATUS_ERROR;
     }
+    app_publish_analog_inputs(&ai_local);
   }
 
   HAL_Delay(IO_CARD_POLL_PERIOD_MS);
   return EXEC_STATUS_OK;
+}
+
+static void app_snapshot_outputs(plc_rs485_do_image_t *do_image, plc_rs485_ao_image_t *ao_image)
+{
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();
+  *do_image = digital_outputs;
+  *ao_image = analog_outputs;
+  __set_PRIMASK(primask);
+}
+
+static void app_publish_analog_inputs(const plc_rs485_ai_image_t *ai_image)
+{
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();
+  analog_inputs = *ai_image;
+  __set_PRIMASK(primask);
 }
 
 static void app_usb_frame_handler(const uint8_t *frame,

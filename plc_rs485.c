@@ -21,6 +21,13 @@ static volatile uint32_t rx_frame_size;
 static volatile uint32_t last_uart_error_codes;
 static plc_rs485_diagnostics_t diagnostics;
 
+/* Reception is armed from the TX-complete interrupt so a fast responder
+   cannot get ahead of the receiver between transmit end and RX start. */
+static volatile uint8_t arm_rx_after_tx;
+static volatile uint8_t rx_arm_failed;
+static uint8_t *volatile p_rx_arm_buffer;
+static volatile uint32_t rx_arm_buffer_size;
+
 static uint16_t plc_rs485_crc16(const uint8_t *data, size_t len);
 static void plc_rs485_record_status(plc_rs485_status_t status);
 static void plc_rs485_pack_analog(const uint16_t *channels, uint8_t *payload);
@@ -43,7 +50,17 @@ static plc_rs485_status_t plc_rs485_parse_frame(uint8_t expected_address,
 static plc_rs485_status_t plc_rs485_parse_request_frame(const uint8_t *frame,
                                                         uint32_t frame_len,
                                                         plc_rs485_request_t *request);
-static plc_rs485_status_t plc_rs485_wait_flag(volatile uint8_t *flag, uint32_t timeout_ms);
+static plc_rs485_status_t plc_rs485_exchange_internal(uint8_t card_address,
+                                                      uint8_t command,
+                                                      const uint8_t *request_payload,
+                                                      uint8_t request_payload_len,
+                                                      uint8_t *response_payload,
+                                                      uint8_t response_payload_capacity,
+                                                      uint8_t *response_payload_len,
+                                                      uint32_t timeout_ms);
+static plc_rs485_status_t plc_rs485_wait_flag(volatile uint8_t *flag,
+                                              uint32_t started_at,
+                                              uint32_t timeout_ms);
 static void plc_rs485_tx_cplt_callback(hal_uart_handle_t *huart);
 static void plc_rs485_rx_cplt_callback(hal_uart_handle_t *huart,
                                        uint32_t size_byte,
@@ -104,20 +121,43 @@ plc_rs485_status_t plc_rs485_exchange(uint8_t card_address,
                                       uint8_t *response_payload_len,
                                       uint32_t timeout_ms)
 {
+  plc_rs485_status_t status;
+
+  status = plc_rs485_exchange_internal(card_address,
+                                       command,
+                                       request_payload,
+                                       request_payload_len,
+                                       response_payload,
+                                       response_payload_capacity,
+                                       response_payload_len,
+                                       timeout_ms);
+  plc_rs485_record_status(status);
+
+  return status;
+}
+
+static plc_rs485_status_t plc_rs485_exchange_internal(uint8_t card_address,
+                                                      uint8_t command,
+                                                      const uint8_t *request_payload,
+                                                      uint8_t request_payload_len,
+                                                      uint8_t *response_payload,
+                                                      uint8_t response_payload_capacity,
+                                                      uint8_t *response_payload_len,
+                                                      uint32_t timeout_ms)
+{
   uint8_t tx_frame[PLC_RS485_MAX_FRAME_SIZE];
   uint8_t rx_frame[PLC_RS485_MAX_FRAME_SIZE];
   uint32_t tx_frame_len = 0U;
+  uint32_t started_at;
   plc_rs485_status_t status;
 
   if (p_rs485_uart == NULL)
   {
-    plc_rs485_record_status(PLC_RS485_NO_UART);
     return PLC_RS485_NO_UART;
   }
 
   if ((response_payload == NULL) || (response_payload_len == NULL))
   {
-    plc_rs485_record_status(PLC_RS485_BAD_ARGUMENT);
     return PLC_RS485_BAD_ARGUMENT;
   }
 
@@ -129,7 +169,6 @@ plc_rs485_status_t plc_rs485_exchange(uint8_t card_address,
                                  &tx_frame_len);
   if (status != PLC_RS485_OK)
   {
-    plc_rs485_record_status(status);
     return status;
   }
 
@@ -139,61 +178,63 @@ plc_rs485_status_t plc_rs485_exchange(uint8_t card_address,
   transfer_error = 0U;
   rx_frame_size = 0U;
   last_uart_error_codes = 0U;
+  rx_arm_failed = 0U;
   memset(rx_frame, 0, sizeof(rx_frame));
+
+  p_rx_arm_buffer = rx_frame;
+  rx_arm_buffer_size = sizeof(rx_frame);
+  arm_rx_after_tx = 1U;
+
+  started_at = HAL_GetTick();
 
   if (HAL_UART_Transmit_IT(p_rs485_uart, tx_frame, tx_frame_len) != HAL_OK)
   {
-    plc_rs485_record_status(PLC_RS485_ERROR);
+    arm_rx_after_tx = 0U;
     return PLC_RS485_ERROR;
   }
   diagnostics.tx_frames++;
 
-  status = plc_rs485_wait_flag(&tx_complete, timeout_ms);
+  status = plc_rs485_wait_flag(&tx_complete, started_at, timeout_ms);
   if (status != PLC_RS485_OK)
   {
+    arm_rx_after_tx = 0U;
     (void)HAL_UART_AbortTransmit(p_rs485_uart);
-    plc_rs485_record_status(status);
+    (void)HAL_UART_AbortReceive(p_rs485_uart);
     return status;
   }
 
   if (transfer_error != 0U)
   {
-    plc_rs485_record_status(PLC_RS485_ERROR);
+    (void)HAL_UART_AbortReceive(p_rs485_uart);
     return PLC_RS485_ERROR;
   }
 
-  if (HAL_UART_ReceiveToIdle_IT(p_rs485_uart, rx_frame, sizeof(rx_frame)) != HAL_OK)
+  if (rx_arm_failed != 0U)
   {
-    plc_rs485_record_status(PLC_RS485_ERROR);
     return PLC_RS485_ERROR;
   }
 
-  status = plc_rs485_wait_flag(&rx_complete, timeout_ms);
+  status = plc_rs485_wait_flag(&rx_complete, started_at, timeout_ms);
   if (status != PLC_RS485_OK)
   {
     (void)HAL_UART_AbortReceive(p_rs485_uart);
-    plc_rs485_record_status(status);
     return status;
   }
 
   if (transfer_error != 0U)
   {
-    plc_rs485_record_status(PLC_RS485_ERROR);
     return PLC_RS485_ERROR;
   }
 
   diagnostics.rx_frames++;
 
-  status = plc_rs485_parse_frame(card_address,
-                                 command,
-                                 rx_frame,
-                                 rx_frame_size,
-                                 response_payload,
-                                 response_payload_capacity,
-                                 response_payload_len);
-  plc_rs485_record_status(status);
-
-  return status;
+  return plc_rs485_parse_frame(card_address,
+                               command,
+                               rx_frame,
+                               rx_frame_size,
+                               response_payload,
+                               response_payload_capacity,
+                               response_payload_len);
 }
 
 plc_rs485_status_t plc_rs485_receive_request(plc_rs485_request_t *request,
@@ -227,7 +268,7 @@ plc_rs485_status_t plc_rs485_receive_request(plc_rs485_request_t *request,
     return PLC_RS485_ERROR;
   }
 
-  status = plc_rs485_wait_flag(&rx_complete, timeout_ms);
+  status = plc_rs485_wait_flag(&rx_complete, HAL_GetTick(), timeout_ms);
   if (status != PLC_RS485_OK)
   {
     (void)HAL_UART_AbortReceive(p_rs485_uart);
@@ -287,7 +328,7 @@ plc_rs485_status_t plc_rs485_send_response(uint8_t card_address,
   }
   diagnostics.tx_frames++;
 
-  status = plc_rs485_wait_flag(&tx_complete, timeout_ms);
+  status = plc_rs485_wait_flag(&tx_complete, HAL_GetTick(), timeout_ms);
   if (status != PLC_RS485_OK)
   {
     (void)HAL_UART_AbortTransmit(p_rs485_uart);
@@ -311,23 +352,22 @@ plc_rs485_status_t plc_rs485_get_card_identity(uint8_t card_address,
     return PLC_RS485_BAD_ARGUMENT;
   }
 
-  status = plc_rs485_exchange(card_address,
-                              (uint8_t)PLC_RS485_CMD_GET_ID,
-                              NULL,
-                              0U,
-                              payload,
-                              sizeof(payload),
-                              &payload_len,
-                              timeout_ms);
+  status = plc_rs485_exchange_internal(card_address,
+                                       (uint8_t)PLC_RS485_CMD_GET_ID,
+                                       NULL,
+                                       0U,
+                                       payload,
+                                       sizeof(payload),
+                                       &payload_len,
+                                       timeout_ms);
+  if ((status == PLC_RS485_OK) && (payload_len != sizeof(plc_rs485_card_identity_t)))
+  {
+    status = PLC_RS485_UNEXPECTED_RESPONSE;
+  }
+  plc_rs485_record_status(status);
   if (status != PLC_RS485_OK)
   {
     return status;
-  }
-
-  if (payload_len != sizeof(plc_rs485_card_identity_t))
-  {
-    plc_rs485_record_status(PLC_RS485_UNEXPECTED_RESPONSE);
-    return PLC_RS485_UNEXPECTED_RESPONSE;
   }
 
   memcpy(identity, payload, sizeof(*identity));
@@ -403,23 +443,22 @@ plc_rs485_status_t plc_rs485_read_di(uint8_t card_address,
     return PLC_RS485_BAD_ARGUMENT;
   }
 
-  status = plc_rs485_exchange(card_address,
-                              (uint8_t)PLC_RS485_CMD_READ_DI,
-                              NULL,
-                              0U,
-                              payload,
-                              sizeof(payload),
-                              &payload_len,
-                              timeout_ms);
+  status = plc_rs485_exchange_internal(card_address,
+                                       (uint8_t)PLC_RS485_CMD_READ_DI,
+                                       NULL,
+                                       0U,
+                                       payload,
+                                       sizeof(payload),
+                                       &payload_len,
+                                       timeout_ms);
+  if ((status == PLC_RS485_OK) && (payload_len != PLC_RS485_DI_PAYLOAD_SIZE))
+  {
+    status = PLC_RS485_UNEXPECTED_RESPONSE;
+  }
+  plc_rs485_record_status(status);
   if (status != PLC_RS485_OK)
   {
     return status;
-  }
-
-  if (payload_len != PLC_RS485_DI_PAYLOAD_SIZE)
-  {
-    plc_rs485_record_status(PLC_RS485_UNEXPECTED_RESPONSE);
-    return PLC_RS485_UNEXPECTED_RESPONSE;
   }
 
   image->bits = payload[0];
@@ -442,26 +481,22 @@ plc_rs485_status_t plc_rs485_write_do(uint8_t card_address,
   }
 
   request[0] = image->bits;
-  status = plc_rs485_exchange(card_address,
-                              (uint8_t)PLC_RS485_CMD_WRITE_DO,
-                              request,
-                              sizeof(request),
-                              response,
-                              sizeof(response),
-                              &response_len,
-                              timeout_ms);
-  if (status != PLC_RS485_OK)
+  status = plc_rs485_exchange_internal(card_address,
+                                       (uint8_t)PLC_RS485_CMD_WRITE_DO,
+                                       request,
+                                       sizeof(request),
+                                       response,
+                                       sizeof(response),
+                                       &response_len,
+                                       timeout_ms);
+  if ((status == PLC_RS485_OK) &&
+      ((response_len != PLC_RS485_DO_PAYLOAD_SIZE) || (response[0] != image->bits)))
   {
-    return status;
+    status = PLC_RS485_UNEXPECTED_RESPONSE;
   }
+  plc_rs485_record_status(status);
 
-  if ((response_len != PLC_RS485_DO_PAYLOAD_SIZE) || (response[0] != image->bits))
-  {
-    plc_rs485_record_status(PLC_RS485_UNEXPECTED_RESPONSE);
-    return PLC_RS485_UNEXPECTED_RESPONSE;
-  }
-
-  return PLC_RS485_OK;
+  return status;
 }
 
 plc_rs485_status_t plc_rs485_read_ai(uint8_t card_address,
@@ -478,20 +513,21 @@ plc_rs485_status_t plc_rs485_read_ai(uint8_t card_address,
     return PLC_RS485_BAD_ARGUMENT;
   }
 
-  status = plc_rs485_exchange(card_address,
-                              (uint8_t)PLC_RS485_CMD_READ_AI,
-                              NULL,
-                              0U,
-                              payload,
-                              sizeof(payload),
-                              &payload_len,
-                              timeout_ms);
-  if (status != PLC_RS485_OK)
+  status = plc_rs485_exchange_internal(card_address,
+                                       (uint8_t)PLC_RS485_CMD_READ_AI,
+                                       NULL,
+                                       0U,
+                                       payload,
+                                       sizeof(payload),
+                                       &payload_len,
+                                       timeout_ms);
+  if (status == PLC_RS485_OK)
   {
-    return status;
+    status = plc_rs485_unpack_analog(payload, payload_len, image->channel);
   }
+  plc_rs485_record_status(status);
 
-  return plc_rs485_unpack_analog(payload, payload_len, image->channel);
+  return status;
 }
 
 plc_rs485_status_t plc_rs485_write_ao(uint8_t card_address,
@@ -510,26 +546,22 @@ plc_rs485_status_t plc_rs485_write_ao(uint8_t card_address,
   }
 
   plc_rs485_pack_analog(image->channel, request);
-  status = plc_rs485_exchange(card_address,
-                              (uint8_t)PLC_RS485_CMD_WRITE_AO,
-                              request,
-                              sizeof(request),
-                              response,
-                              sizeof(response),
-                              &response_len,
-                              timeout_ms);
-  if (status != PLC_RS485_OK)
+  status = plc_rs485_exchange_internal(card_address,
+                                       (uint8_t)PLC_RS485_CMD_WRITE_AO,
+                                       request,
+                                       sizeof(request),
+                                       response,
+                                       sizeof(response),
+                                       &response_len,
+                                       timeout_ms);
+  if ((status == PLC_RS485_OK) &&
+      ((response_len != PLC_RS485_AO_PAYLOAD_SIZE) || (memcmp(response, request, sizeof(request)) != 0)))
   {
-    return status;
+    status = PLC_RS485_UNEXPECTED_RESPONSE;
   }
+  plc_rs485_record_status(status);
 
-  if ((response_len != PLC_RS485_AO_PAYLOAD_SIZE) || (memcmp(response, request, sizeof(request)) != 0))
-  {
-    plc_rs485_record_status(PLC_RS485_UNEXPECTED_RESPONSE);
-    return PLC_RS485_UNEXPECTED_RESPONSE;
-  }
-
-  return PLC_RS485_OK;
+  return status;
 }
 
 static plc_rs485_status_t plc_rs485_build_frame(uint8_t address,
@@ -624,13 +656,11 @@ static plc_rs485_status_t plc_rs485_unpack_analog(const uint8_t *payload,
 {
   if ((payload == NULL) || (channels == NULL))
   {
-    plc_rs485_record_status(PLC_RS485_BAD_ARGUMENT);
     return PLC_RS485_BAD_ARGUMENT;
   }
 
   if (payload_len != PLC_RS485_AI_PAYLOAD_SIZE)
   {
-    plc_rs485_record_status(PLC_RS485_UNEXPECTED_RESPONSE);
     return PLC_RS485_UNEXPECTED_RESPONSE;
   }
 
@@ -725,10 +755,10 @@ static uint16_t plc_rs485_crc16(const uint8_t *data, size_t len)
   return crc;
 }
 
-static plc_rs485_status_t plc_rs485_wait_flag(volatile uint8_t *flag, uint32_t timeout_ms)
+static plc_rs485_status_t plc_rs485_wait_flag(volatile uint8_t *flag,
+                                              uint32_t started_at,
+                                              uint32_t timeout_ms)
 {
-  uint32_t started_at = HAL_GetTick();
-
   while ((*flag == 0U) && (transfer_error == 0U))
   {
     if ((HAL_GetTick() - started_at) >= timeout_ms)
@@ -748,7 +778,15 @@ static plc_rs485_status_t plc_rs485_wait_flag(volatile uint8_t *flag, uint32_t t
 
 static void plc_rs485_tx_cplt_callback(hal_uart_handle_t *huart)
 {
-  (void)huart;
+  if (arm_rx_after_tx != 0U)
+  {
+    arm_rx_after_tx = 0U;
+    if (HAL_UART_ReceiveToIdle_IT(huart, p_rx_arm_buffer, rx_arm_buffer_size) != HAL_OK)
+    {
+      rx_arm_failed = 1U;
+    }
+  }
+  /* Set last so a woken waiter observes the receiver already armed. */
   tx_complete = 1U;
 }
 
